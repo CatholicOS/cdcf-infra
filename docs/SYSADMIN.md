@@ -517,6 +517,8 @@ To verify backups actually work — recommended at least quarterly:
 
 If step 4 fails, the masterkey backup is wrong/missing OR the dump is corrupted — diagnose before you actually need to restore.
 
+A real restore (not this drill) also rolls back Grafana's Zitadel client and its Monitoring role assignments: follow [`auth/handoffs/monitoring.md` → After a Zitadel restore](../auth/handoffs/monitoring.md#after-a-zitadel-restore), starting by turning Grafana SSO off.
+
 ### 7.3 Upgrades [👤 Manual]
 
 1. Pin a new image tag in `auth/docker-compose.prod.yml` (e.g. `ghcr.io/zitadel/zitadel:v4.13.0`). Open a PR for the version bump.
@@ -525,6 +527,7 @@ If step 4 fails, the masterkey backup is wrong/missing OR the dump is corrupted 
 4. Merge PR, pull on VPS, `docker compose pull && docker compose up -d`. Zitadel migrations run automatically on first start of the new version.
 5. Verify `/debug/ready` returns 200 and re-test admin console login.
 6. If it breaks, roll back: pin the previous tag, `docker compose up -d`, restore DB if migrations were destructive.
+   **If the rollback restores the DB**, first have the Grafana operator turn Grafana SSO off (`GF_AUTH_GENERIC_OAUTH_ENABLED=false`, then `docker compose up -d grafana` on the monitoring server) *before* the restored Zitadel takes traffic, and keep it off until the client credential and Monitoring role assignments are reconciled: see [`auth/handoffs/monitoring.md` → After a Zitadel restore](../auth/handoffs/monitoring.md#after-a-zitadel-restore). A healthy `/debug/ready` and admin-console login do not show that Grafana can sign in or that its grants are current.
 
 Login UI (`zitadel-login`) and OpenFGA upgrade the same way. Version-pin the login UI to match the backend; mixing versions is unsupported.
 
