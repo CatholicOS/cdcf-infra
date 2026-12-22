@@ -68,24 +68,26 @@ built-in `admin` account is the break-glass path into the dashboards.
 
 A restore rolls Zitadel back to the snapshot; Grafana's side (its `.env` and its
 own user table) is not rolled back with it. Zitadel's readiness and console-login
-checks can pass while Grafana SSO is broken or over-permissive, so before
-returning Grafana SSO to service:
+checks can pass while Grafana SSO is broken or over-permissive. Before returning
+Grafana SSO to service:
 
-1. **Client credential.** If the snapshot predates the `Grafana` app, run
+1. **Disable SSO first.** Set `GF_AUTH_GENERIC_OAUTH_ENABLED=false` in the Grafana
+   stack's `.env`, run `docker compose up -d grafana`, and use the built-in
+   `admin` login until step 4.
+2. **Client credential.** If the snapshot predates the `Grafana` app, run
    `--provision-grafana` again (it creates the app and emits a new secret). If the
    app exists but its secret was regenerated after the snapshot, regenerate it
    again in the console (CDCF Org → Projects → Monitoring → Apps → Grafana →
    Regenerate Client Secret): re-running provisioning cannot recover a secret.
-   Either way, write the client id and secret into the Grafana stack's `.env`,
-   `docker compose up -d grafana`, and verify with a **fresh** SSO sign-in.
-2. **Role assignments.** The snapshot may restore a `grafana_*` role that was
+   Either way, write the client id and secret into the Grafana stack's `.env`.
+3. **Role assignments.** The snapshot may restore a `grafana_*` role that was
    revoked after it was taken, and Grafana cannot tell. Compare the Monitoring
    Project's role assignments (CDCF Org → Projects → Monitoring → Role
    Assignments) with the intended list, and remove any that should not exist.
    Also review Grafana's users (Administration → Users) for accounts to remove.
-
-Until both are reconciled, set `GF_AUTH_GENERIC_OAUTH_ENABLED=false` and use the
-built-in `admin` login.
+4. **Re-enable and verify.** Set `GF_AUTH_GENERIC_OAUTH_ENABLED=true`, run
+   `docker compose up -d grafana`, and verify with a **fresh** SSO sign-in (a new
+   private window, so no older session or token is reused).
 
 ## Grant access
 
