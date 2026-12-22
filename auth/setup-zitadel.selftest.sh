@@ -593,6 +593,80 @@ expect 10 lacks "AUTH_ZITADEL_ID=" \
 failing_rpcs
 existing_apps
 
+echo "${B}[selftest]${N} --- Grafana: one app, one origin, in the CDCF Org; local skips ---"
+
+expect_payload ListProjects has '"projectName":"Monitoring"' \
+    "the Monitoring Project is looked up by name" -- \
+    --target production --provision-grafana
+
+expect_payload ListProjects has '"organizationId":"org-0"' \
+    "the Monitoring Project lives in the CDCF Org (org-0), not a property Org" -- \
+    --target production --provision-grafana
+
+expect 0 has "grafana_admin" \
+    "the grafana_admin role is created" -- \
+    --target production --provision-grafana
+
+expect 0 has "grafana_viewer" \
+    "the grafana_viewer role is created" -- \
+    --target production --provision-grafana
+
+expect_payload CreateApplication has '"https://grafana.catholicdigitalcommons.org/login/generic_oauth"' \
+    "the app registers Grafana's Generic OAuth callback" -- \
+    --target production --provision-grafana
+
+expect_payload CreateApplication has '"https://grafana.catholicdigitalcommons.org/login"' \
+    "the post-logout URI is Grafana's login page" -- \
+    --target production --provision-grafana
+
+expect_payload CreateApplication has '"authMethodType": "OIDC_AUTH_METHOD_TYPE_POST"' \
+    "the app is a confidential client (client_secret_post)" -- \
+    --target production --provision-grafana
+
+expect_payload CreateApplication has '"devMode": false' \
+    "the app is created with devMode false (HTTPS-only origin)" -- \
+    --target production --provision-grafana
+
+expect_payload CreateApplication has '"idTokenRoleAssertion": true' \
+    "roles are asserted into the ID token, where Grafana reads role_attribute_path" -- \
+    --target production --provision-grafana
+
+expect 0 has "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=secret-1" \
+    "a newly created app hands off its one-time client secret" -- \
+    --target production --provision-grafana
+
+# Production and staging are one instance with one Grafana: both converge the
+# SAME app name and origin, so neither run can strip the other's callback.
+expect_payload CreateApplication has '"name":"Grafana"' \
+    "staging converges the same Grafana app, not a separately named one" -- \
+    --target staging --provision-grafana
+
+expect_payload CreateApplication has '"https://grafana.catholicdigitalcommons.org/login/generic_oauth"' \
+    "staging sends the same single origin as production" -- \
+    --target staging --provision-grafana
+
+expect 0 has "There is no local Grafana" \
+    "local skips with the reason: there is no local Grafana" -- \
+    --target local --provision-grafana
+
+existing_apps "Grafana"
+expect 0 has "Client secret not emitted" \
+    "an existing app is converged without a secret, with the rotation hint" -- \
+    --target production --provision-grafana
+expect_payload UpdateApplication has '"https://grafana.catholicdigitalcommons.org/login/generic_oauth"' \
+    "updating the existing app re-sends the Grafana callback" -- \
+    --target production --provision-grafana
+failing_rpcs UpdateApplication
+expect 10 lacks "GF_AUTH_GENERIC_OAUTH_CLIENT_ID=" \
+    "a failed UpdateApplication on the existing app stops before the handoff" -- \
+    --target production --provision-grafana
+failing_rpcs
+existing_apps
+
+expect 0 has "Grafana handoff values" \
+    "--all --target production includes the Grafana action" -- \
+    --target production --all
+
 echo "${B}[selftest]${N} --- --assign-role: a project role for a user of any Org ---"
 
 expect_payload CreateAuthorization has '"organizationId":"org-2"' \
