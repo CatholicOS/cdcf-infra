@@ -156,7 +156,8 @@ curl -s http://127.0.0.1:8081/healthz       # OpenFGA → 200
 #    Run the bootstrap scripts (--all does rename-bootstrap-admin + create-orgs
 #    + provision-litcal + provision-litcal-frontend
 #    + provision-litcal-tests-ui + provision-cdcf-website
-#    + provision-martyrology):
+#    + provision-martyrology + provision-martyrology-frontend
+#    + provision-bibleget + provision-bibleget-website + provision-grafana):
 cd /opt/cdcf-auth/auth
 ./setup-zitadel.sh   --target production --all
 ./setup-openfga.sh   --target production --create-litcal-store
