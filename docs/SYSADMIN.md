@@ -517,7 +517,7 @@ To verify backups actually work — recommended at least quarterly:
 
 If step 4 fails, the masterkey backup is wrong/missing OR the dump is corrupted — diagnose before you actually need to restore.
 
-A real restore (not this drill) also rolls back Grafana's Zitadel client and its Monitoring role assignments: follow [`auth/handoffs/monitoring.md` → After a Zitadel restore](../auth/handoffs/monitoring.md#after-a-zitadel-restore), starting by turning Grafana SSO off.
+A real restore (not this drill) also rolls back Grafana's Zitadel client and its Monitoring role assignments. Grafana SSO must be turned off *before* the restored Zitadel takes traffic, and kept off until the client credential and Monitoring role assignments are reconciled. Follow [`auth/handoffs/monitoring.md` → After a Zitadel restore](../auth/handoffs/monitoring.md#after-a-zitadel-restore).
 
 ### 7.3 Upgrades [👤 Manual]
 

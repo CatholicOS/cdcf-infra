@@ -68,26 +68,41 @@ built-in `admin` account is the break-glass path into the dashboards.
 
 A restore rolls Zitadel back to the snapshot; Grafana's side (its `.env` and its
 own user table) is not rolled back with it. Zitadel's readiness and console-login
-checks can pass while Grafana SSO is broken or over-permissive. Before returning
-Grafana SSO to service:
+checks can pass while Grafana SSO is broken or over-permissive: a restored
+snapshot can carry a `grafana_*` role that was revoked after it was taken, and
+while the client credential still works that role would let its holder sign in.
 
-1. **Disable SSO first.** Set `GF_AUTH_GENERIC_OAUTH_ENABLED=false` in the Grafana
-   stack's `.env`, run `docker compose up -d grafana`, and use the built-in
-   `admin` login until step 4.
+**Deadline: Grafana SSO must be off before the restored Zitadel takes traffic**
+(before `docker compose up -d` brings it back on the VPS, whether for a disaster
+restore or an upgrade rollback), and stays off until steps 2 and 3 are done.
+These are operator gates, not interlocks: neither service enforces them.
+
+1. **Disable SSO and end SSO sessions.** Set `GF_AUTH_GENERIC_OAUTH_ENABLED=false`
+   in the Grafana stack's `.env`, run `docker compose up -d grafana`, and confirm
+   the running container took it:
+   `docker compose exec grafana printenv GF_AUTH_GENERIC_OAUTH_ENABLED` must print
+   `false`. Disabling the provider blocks new SSO sign-ins only, and existing
+   Grafana sessions keep their old role, so sign in as the built-in `admin` and
+   force-log-out every SSO user (Administration → Users → user → **Force logout
+   from all devices**). Use the `admin` login until step 4.
 2. **Client credential.** If the snapshot predates the `Grafana` app, run
    `--provision-grafana` again (it creates the app and emits a new secret). If the
    app exists but its secret was regenerated after the snapshot, regenerate it
    again in the console (CDCF Org → Projects → Monitoring → Apps → Grafana →
    Regenerate Client Secret): re-running provisioning cannot recover a secret.
    Either way, write the client id and secret into the Grafana stack's `.env`.
-3. **Role assignments.** The snapshot may restore a `grafana_*` role that was
-   revoked after it was taken, and Grafana cannot tell. Compare the Monitoring
-   Project's role assignments (CDCF Org → Projects → Monitoring → Role
-   Assignments) with the intended list, and remove any that should not exist.
-   Also review Grafana's users (Administration → Users) for accounts to remove.
+   **If the client id changed**, also update the `client_id=` in
+   `GF_AUTH_SIGNOUT_REDIRECT_URL`, which holds its own copy.
+3. **Role assignments.** Compare the Monitoring Project's role assignments (CDCF
+   Org → Projects → Monitoring → Role Assignments) with the intended list, both
+   ways: remove any that should not exist (restored after a revocation) and
+   re-add any that are missing (granted after the snapshot). Also review Grafana's
+   users (Administration → Users) for accounts to remove.
 4. **Re-enable and verify.** Set `GF_AUTH_GENERIC_OAUTH_ENABLED=true`, run
-   `docker compose up -d grafana`, and verify with a **fresh** SSO sign-in (a new
-   private window, so no older session or token is reused).
+   `docker compose up -d grafana`, and confirm with `printenv` as in step 1. Verify
+   a **fresh** SSO sign-in (a new private window, so no older session or token is
+   reused) and that its role is the intended one, then sign out and check that
+   Zitadel's end-session page returns you to Grafana's login page.
 
 ## Grant access
 

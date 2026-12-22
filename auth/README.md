@@ -271,7 +271,7 @@ The Zitadel masterkey and `.env.production` are NOT in pg_dump output — back t
 
 Restoring Zitadel requires both the pg_dump AND the original `ZITADEL_MASTERKEY`. The masterkey decrypts secrets in the dump; without it the dump is unrecoverable. **This is the single most important secret to preserve out-of-band.**
 
-A restore also rolls back app credentials and role assignments that consumers outside this VPS still depend on. Grafana (on the monitoring server) needs its client secret and its Monitoring role assignments reconciled before its SSO goes back into service: see [`handoffs/monitoring.md` → After a Zitadel restore](handoffs/monitoring.md#after-a-zitadel-restore).
+A restore also rolls back app credentials and role assignments that consumers outside this VPS still depend on. Grafana (on the monitoring server) must have its SSO turned off *before* the restored Zitadel takes traffic, and kept off until its client credential and Monitoring role assignments are reconciled: see [`handoffs/monitoring.md` → After a Zitadel restore](handoffs/monitoring.md#after-a-zitadel-restore).
 
 ## GitHub Actions sync workflow
 
