@@ -38,13 +38,16 @@ GF_AUTH_GENERIC_OAUTH_TOKEN_URL=https://auth.catholicdigitalcommons.org/oauth/v2
 GF_AUTH_GENERIC_OAUTH_API_URL=https://auth.catholicdigitalcommons.org/oidc/v1/userinfo
 GF_AUTH_GENERIC_OAUTH_AUTH_STYLE=InParams
 GF_AUTH_GENERIC_OAUTH_USE_PKCE=true
-GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH=<JMESPath over "urn:zitadel:iam:org:project:roles", see below>
+GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH=contains(keys("urn:zitadel:iam:org:project:roles" || `{}`), 'grafana_admin') && 'GrafanaAdmin' || contains(keys("urn:zitadel:iam:org:project:roles" || `{}`), 'grafana_editor') && 'Editor' || contains(keys("urn:zitadel:iam:org:project:roles" || `{}`), 'grafana_viewer') && 'Viewer' || ''
 GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT=true
 GF_AUTH_GENERIC_OAUTH_ALLOW_ASSIGN_GRAFANA_ADMIN=true
 GF_AUTH_SIGNOUT_REDIRECT_URL=https://auth.catholicdigitalcommons.org/oidc/v1/end_session?post_logout_redirect_uri=https%3A%2F%2Fgrafana.catholicdigitalcommons.org%2Flogin&client_id=<client_id>
 ```
 
-Role mapping reads the roles claim (an object keyed by role key):
+The `ROLE_ATTRIBUTE_PATH` value above must stay on **one line**: an env value
+cannot span lines, and a truncated expression maps every user to nothing, which
+strict mode turns into a refusal. The same expression, wrapped for reading only
+(do not paste this form). It reads the roles claim, an object keyed by role key:
 
 ```
 contains(keys("urn:zitadel:iam:org:project:roles" || `{}`), 'grafana_admin') && 'GrafanaAdmin'
@@ -60,6 +63,29 @@ users here belong to other properties).
 **Keep Grafana's built-in admin login enabled.** Zitadel runs on the production
 VPS that Grafana monitors; if that VPS is down, SSO is down with it, and the
 built-in `admin` account is the break-glass path into the dashboards.
+
+## After a Zitadel restore
+
+A restore rolls Zitadel back to the snapshot; Grafana's side (its `.env` and its
+own user table) is not rolled back with it. Zitadel's readiness and console-login
+checks can pass while Grafana SSO is broken or over-permissive, so before
+returning Grafana SSO to service:
+
+1. **Client credential.** If the snapshot predates the `Grafana` app, run
+   `--provision-grafana` again (it creates the app and emits a new secret). If the
+   app exists but its secret was regenerated after the snapshot, regenerate it
+   again in the console (CDCF Org → Projects → Monitoring → Apps → Grafana →
+   Regenerate Client Secret): re-running provisioning cannot recover a secret.
+   Either way, write the client id and secret into the Grafana stack's `.env`,
+   `docker compose up -d grafana`, and verify with a **fresh** SSO sign-in.
+2. **Role assignments.** The snapshot may restore a `grafana_*` role that was
+   revoked after it was taken, and Grafana cannot tell. Compare the Monitoring
+   Project's role assignments (CDCF Org → Projects → Monitoring → Role
+   Assignments) with the intended list, and remove any that should not exist.
+   Also review Grafana's users (Administration → Users) for accounts to remove.
+
+Until both are reconciled, set `GF_AUTH_GENERIC_OAUTH_ENABLED=false` and use the
+built-in `admin` login.
 
 ## Grant access
 
