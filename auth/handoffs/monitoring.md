@@ -93,7 +93,8 @@ These are operator gates, not interlocks: neither service enforces them.
    Either way, write the client id and secret into the Grafana stack's `.env`.
    **If the client id changed**, also update the `client_id=` in
    `GF_AUTH_SIGNOUT_REDIRECT_URL`, which holds its own copy.
-3. **Role assignments.** Compare the Monitoring Project's role assignments (CDCF
+3. **Role assignments.** With grant changes serialized (see Grant access),
+   compare the Monitoring Project's role assignments (CDCF
    Org → Projects → Monitoring → Role Assignments) with the intended list, both
    ways: remove any that should not exist (restored after a revocation) and
    re-add any that are missing (granted after the snapshot). Also review Grafana's
@@ -112,3 +113,10 @@ These are operator gates, not interlocks: neither service enforces them.
 
 The user may belong to any Org; the role is assigned in `CDCF`, which owns the
 Project. Sign in again afterwards, since older tokens lack the role.
+
+`--assign-role` reads the user's current roles and writes back the whole list
+plus the new one, with no check that nobody changed it in between. A role
+removed in the console while the command runs can therefore be written back.
+Make one Monitoring grant change at a time (one operator, script or console),
+and during a restore keep that rule until step 3 is finished, then re-check the
+list before step 4.
