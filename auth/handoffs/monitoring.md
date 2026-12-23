@@ -127,10 +127,18 @@ Zitadel's roles are checked only when someone signs in to Grafana. A Grafana
 session that is already open keeps the role it had until it expires, so removing
 or lowering a `grafana_*` role in Zitadel does not take effect on its own. Whoever
 makes the change in Zitadel (CDCF Org → Projects → Monitoring → Role Assignments)
-also ends the user's Grafana sessions and checks the result:
+also ends the user's Grafana sessions, revokes Grafana-side credentials, and
+checks the result:
 
 1. Remove or change the role in Zitadel.
 2. In Grafana, as an admin: Administration → Users → user → **Force logout from
    all devices**. For a removal, also delete or disable the Grafana user.
-3. Check: the user's next sign-in is refused (no recognized role) or gets the
-   lower role.
+3. Revoke credentials that outlive the session. Zitadel does not know about
+   them, and ending sessions or deleting the user leaves them working. In
+   Grafana (Administration → Users and access → Service accounts), list the
+   service-account tokens the user created or could read, and rotate or delete
+   any not owned by current automation; record what was kept and why. Also
+   revoke any public-dashboard or snapshot links they shared (Dashboards →
+   Shared dashboards; Dashboards → Snapshots).
+4. Check: the user's next sign-in is refused (no recognized role) or gets the
+   lower role, and no token from step 3 still authenticates.
