@@ -156,7 +156,8 @@ curl -s http://127.0.0.1:8081/healthz       # OpenFGA → 200
 #    Run the bootstrap scripts (--all does rename-bootstrap-admin + create-orgs
 #    + provision-litcal + provision-litcal-frontend
 #    + provision-litcal-tests-ui + provision-cdcf-website
-#    + provision-martyrology):
+#    + provision-martyrology + provision-martyrology-frontend
+#    + provision-bibleget + provision-bibleget-website + provision-grafana):
 cd /opt/cdcf-auth/auth
 ./setup-zitadel.sh   --target production --all
 ./setup-openfga.sh   --target production --create-litcal-store
@@ -269,6 +270,8 @@ The Zitadel masterkey and `.env.production` are NOT in pg_dump output — back t
 ## Recovery
 
 Restoring Zitadel requires both the pg_dump AND the original `ZITADEL_MASTERKEY`. The masterkey decrypts secrets in the dump; without it the dump is unrecoverable. **This is the single most important secret to preserve out-of-band.**
+
+A restore also rolls back app credentials and role assignments that consumers outside this VPS still depend on. Grafana (on the monitoring server) must have its SSO turned off *before* the restored Zitadel takes traffic, and kept off until its client credential and Monitoring role assignments are reconciled: see [`handoffs/monitoring.md` → After a Zitadel restore](handoffs/monitoring.md#after-a-zitadel-restore).
 
 ## GitHub Actions sync workflow
 

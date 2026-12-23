@@ -221,7 +221,7 @@ cd /opt/cdcf-auth/auth
 ./setup-zitadel.sh --target production --all
 ```
 
-`--all` runs seven actions in dependency order:
+`--all` runs these actions in dependency order (it also runs `--provision-litcal-tests-ui`, `--provision-bibleget` and `--provision-bibleget-website`; `--help` lists all eleven):
 
 1. **`--rename-bootstrap-admin`** — Zitadel created the IAM admin with the legacy `<username>@<orgdomain>` suffix because the `DEFAULTINSTANCE_DOMAINPOLICY` env vars don't apply retroactively to users created inside the same `03_default_instance` migration. The script renames the admin to `${ZITADEL_ADMIN_EMAIL}` via `PATCH /v2/users/{id}` with `{"username":"...","human":{}}` — the empty `human` type discriminator is mandatory, see §10.2. Idempotent (a no-op once no user with the legacy suffix remains).
 2. **`--create-orgs`** — creates the five umbrella Orgs: CDCF, LiturgicalCalendar, BibleGet, OntoKit, Martyrology. Idempotent (skips ones that already exist).
@@ -230,8 +230,9 @@ cd /opt/cdcf-auth/auth
 5. **`--provision-cdcf-website`** — under the CDCF Org, the "CDCF Website" Project + the five WP-mirrored roles (`subscriber`, `contributor`, `author`, `editor`, `administrator` — `CDCF_ROLES` in the script; `team_member` was removed in Phase 5, the bio-edit ownership signal is the `author_team_member` ACF link, not a role) + **two** confidential Web apps (`client_secret_post`): `CDCF Website` for the production origin, and `CDCF Website (Non-Prod)` for staging + localhost dev with `devMode=true`. They are separate clients with separate secrets, so production credentials are never shared with staging.
 6. **`--provision-martyrology`** — under the Martyrology Org, the MartyrologyAPI Project + roles (`admin`, `martyrology_editor`, `developer`) + an API app using `client_secret_basic` (the API validates bearer tokens through Zitadel's `/oauth/v2/introspect`, which is HTTP-Basic authenticated). The roles are a coarse population gate on curation writes; OpenFGA remains the authority on every per-resource decision.
 7. **`--provision-martyrology-frontend`** — the Martyrology Frontend Web app (`client_secret_post`) in that same Project. Its origin follows `--target`: `localhost:3000` + devMode on `local`, `romanmartyrology.com` on `production`. **Skipped on `staging`** — Martyrology has no staging deployment yet.
+8. **`--provision-grafana`** — under the CDCF Org, the "Monitoring" Project + roles (`grafana_admin`, `grafana_editor`, `grafana_viewer`) + the confidential `Grafana` Web app (`client_secret_post`) for Grafana's Generic OAuth login at `grafana.catholicdigitalcommons.org` (callback `/login/generic_oauth`). One deployment, one origin: `production` and `staging` converge the same app; **skipped on `local`**. See [`auth/handoffs/monitoring.md`](../auth/handoffs/monitoring.md).
 
-⚠ Actions 5, 6 and 7 create **confidential** apps, and their `client_secret` is printed exactly **once**, in the output of the run that creates them. Zitadel's `ListApplications` never returns secrets, so a re-run cannot recover one — the only remedy is regenerating the secret in the console. Capture them into the consuming property's env file during the run itself; see [`auth/handoffs/martyrology.md`](../auth/handoffs/martyrology.md) and [`auth/handoffs/cdcf-website.md`](../auth/handoffs/cdcf-website.md).
+⚠ Actions 5, 6, 7 and 8 create **confidential** apps, and their `client_secret` is printed exactly **once**, in the output of the run that creates them. Zitadel's `ListApplications` never returns secrets, so a re-run cannot recover one — the only remedy is regenerating the secret in the console. Capture them into the consuming property's env file during the run itself; see [`auth/handoffs/martyrology.md`](../auth/handoffs/martyrology.md) and [`auth/handoffs/cdcf-website.md`](../auth/handoffs/cdcf-website.md).
 
 Individual actions can also be run on their own — that's the normal path once the umbrella is up and only one property needs (re)provisioning. Run `./setup-zitadel.sh --help` for the full action list.
 
@@ -516,6 +517,8 @@ To verify backups actually work — recommended at least quarterly:
 
 If step 4 fails, the masterkey backup is wrong/missing OR the dump is corrupted — diagnose before you actually need to restore.
 
+A real restore (not this drill) also rolls back Grafana's Zitadel client and its Monitoring role assignments. Grafana SSO must be turned off *before* the restored Zitadel takes traffic, and kept off until the client credential and Monitoring role assignments are reconciled. Follow [`auth/handoffs/monitoring.md` → After a Zitadel restore](../auth/handoffs/monitoring.md#after-a-zitadel-restore).
+
 ### 7.3 Upgrades [👤 Manual]
 
 1. Pin a new image tag in `auth/docker-compose.prod.yml` (e.g. `ghcr.io/zitadel/zitadel:v4.13.0`). Open a PR for the version bump.
@@ -524,6 +527,7 @@ If step 4 fails, the masterkey backup is wrong/missing OR the dump is corrupted 
 4. Merge PR, pull on VPS, `docker compose pull && docker compose up -d`. Zitadel migrations run automatically on first start of the new version.
 5. Verify `/debug/ready` returns 200 and re-test admin console login.
 6. If it breaks, roll back: pin the previous tag, `docker compose up -d`, restore DB if migrations were destructive.
+   **If the rollback restores the DB**, first have the Grafana operator turn Grafana SSO off (`GF_AUTH_GENERIC_OAUTH_ENABLED=false`, then `docker compose up -d grafana` on the monitoring server) *before* the restored Zitadel takes traffic, and keep it off until the client credential and Monitoring role assignments are reconciled: see [`auth/handoffs/monitoring.md` → After a Zitadel restore](../auth/handoffs/monitoring.md#after-a-zitadel-restore). A healthy `/debug/ready` and admin-console login do not show that Grafana can sign in or that its grants are current.
 
 Login UI (`zitadel-login`) and OpenFGA upgrade the same way. Version-pin the login UI to match the backend; mixing versions is unsupported.
 

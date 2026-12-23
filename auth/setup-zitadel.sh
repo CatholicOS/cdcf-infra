@@ -59,6 +59,12 @@
 #                              client_secret ONCE on first run; re-runs
 #                              against an existing app cannot recover the
 #                              secret.
+#   --provision-grafana        Under the CDCF Org, create the "Monitoring"
+#                              Project + roles (grafana_admin, grafana_editor,
+#                              grafana_viewer) + a confidential OIDC Web app
+#                              (client_secret_post) for Grafana's Generic OAuth
+#                              login at grafana.catholicdigitalcommons.org.
+#                              Emits client_secret ONCE on first run.
 #   --rename-bootstrap-admin   If the IAM admin user still has the legacy
 #                              `<username>@<orgdomain>` suffix in its
 #                              username, rename it to $ZITADEL_ADMIN_EMAIL.
@@ -67,8 +73,8 @@
 #                              --assign-role BibleGet bibleget_admin <login>.
 #   --all                      Run --rename-bootstrap-admin, --create-orgs,
 #                              --provision-litcal, --provision-litcal-frontend,
-#                              --provision-cdcf-website, --provision-martyrology
-#                              in sequence.
+#                              --provision-cdcf-website, --provision-martyrology,
+#                              --provision-grafana in sequence.
 #
 # Usage:
 #   ./setup-zitadel.sh --target production --all
@@ -127,13 +133,17 @@ Actions:
                               JWT access tokens). Origin follows --target: localhost+devMode
                               on local; "BibleGet Website (Staging)" at staging.bibleget.io on staging;
                               skips on production (no deployment yet).
+  --provision-grafana         Provision the Monitoring Project + grafana_* roles + the Grafana
+                              OIDC app (Web/client_secret_post). One deployment, one origin,
+                              so production and staging converge the SAME app (they are one
+                              instance); skips on local.
   --rename-bootstrap-admin    Rename IAM admin user to \$ZITADEL_ADMIN_EMAIL
   --assign-role PROJECT ROLE LOGIN
                               Give the user with login name LOGIN the role ROLE on the
                               Project named PROJECT (idempotent; repeatable). The user may
                               belong to any Org: the role is assigned in the Project's own
                               Org, which needs no project grant. Not part of --all.
-  --all                       Above ten in dependency order
+  --all                       Above eleven in dependency order
 
 Environment variables (sourced from .env.\$target):
   ZITADEL_ISSUER                 (default: https://auth.catholicdigitalcommons.org)
@@ -195,6 +205,7 @@ while [[ $# -gt 0 ]]; do
         --provision-martyrology-frontend) ACTIONS+=("provision-martyrology-frontend"); shift ;;
         --provision-bibleget)        ACTIONS+=("provision-bibleget"); shift ;;
         --provision-bibleget-website) ACTIONS+=("provision-bibleget-website"); shift ;;
+        --provision-grafana)         ACTIONS+=("provision-grafana"); shift ;;
         --rename-bootstrap-admin)    ACTIONS+=("rename-bootstrap-admin"); shift ;;
         # Three operands, none empty or an option, for the same reason as --create-org.
         --assign-role)
@@ -202,7 +213,7 @@ while [[ $# -gt 0 ]]; do
             for _operand in "$2" "$3" "$4"; do [[ -n "$_operand" && "$_operand" != --* ]] || usage; done
             ASSIGN_PROJECTS+=("$2"); ASSIGN_ROLES+=("$3"); ASSIGN_LOGINS+=("$4")
             ACTIONS+=("assign-role:$(( ${#ASSIGN_PROJECTS[@]} - 1 ))"); shift 4 ;;
-        --all)                       ACTIONS+=("rename-bootstrap-admin" "create-orgs" "provision-litcal" "provision-litcal-frontend" "provision-litcal-tests-ui" "provision-cdcf-website" "provision-martyrology" "provision-martyrology-frontend" "provision-bibleget" "provision-bibleget-website"); shift ;;
+        --all)                       ACTIONS+=("rename-bootstrap-admin" "create-orgs" "provision-litcal" "provision-litcal-frontend" "provision-litcal-tests-ui" "provision-cdcf-website" "provision-martyrology" "provision-martyrology-frontend" "provision-bibleget" "provision-bibleget-website" "provision-grafana"); shift ;;
         -h|--help)                   usage ;;
         *) echo "Unknown arg: $1" >&2; usage ;;
     esac
@@ -1438,6 +1449,106 @@ do_provision_bibleget_website() {
     echo
 }
 
+# --- Grafana (monitoring) provisioning ------------------------------------
+#
+# Grafana on the monitoring server (72.61.103.27, behind Traefik) signs users in
+# through its Generic OAuth provider against this Zitadel. One Project,
+# "Monitoring", in the CDCF Org — it is umbrella infrastructure, not a property.
+#
+# Roles map to Grafana's org roles via role_attribute_path on the Grafana side,
+# reading the `urn:zitadel:iam:org:project:roles` claim. Grafana runs with
+# role_attribute_strict=true, so a Zitadel user holding NONE of these roles is
+# refused at sign-in rather than let in as a Viewer: this instance serves every
+# umbrella property, and most of its users have no business on the dashboards.
+#
+# One deployment and therefore one origin. Like UnitTestInterface, the app is
+# NOT target-scoped: production and staging are the same instance and would
+# send an identical redirectUris array, so whichever target runs converges the
+# one app. local registers nothing (there is no local Grafana).
+#
+# Grafana also keeps its built-in admin login as a break-glass path: Zitadel
+# runs on the production VPS that Grafana monitors, so an outage there must not
+# lock operators out of the dashboards that describe it.
+GRAFANA_ORG_NAME="CDCF"
+GRAFANA_PROJECT_NAME="Monitoring"
+GRAFANA_APP_NAME="Grafana"
+GRAFANA_ROLES=("grafana_admin:Grafana Administrator" \
+               "grafana_editor:Grafana Editor" \
+               "grafana_viewer:Grafana Viewer")
+# Grafana's Generic OAuth callback; fixed by Grafana, not configurable.
+GRAFANA_CALLBACK_PATH="/login/generic_oauth"
+case "$TARGET" in
+    production|staging)
+        GRAFANA_URLS=("https://grafana.catholicdigitalcommons.org")
+        ;;
+    *)
+        GRAFANA_URLS=()
+        ;;
+esac
+
+do_provision_grafana() {
+    log "Provisioning Grafana (Monitoring Project + OIDC app)"
+    no_origins_for_target "${#GRAFANA_URLS[@]}" "$TARGET" \
+        "There is no local Grafana; the one deployment is registered by" \
+        "--target production (or staging: the same instance, the same app)." && return 0
+    local org_id
+    org_id=$(find_org_id "$GRAFANA_ORG_NAME")
+    if [[ -z "$org_id" ]]; then
+        err "$GRAFANA_ORG_NAME Org not found. Run --create-orgs (or --create-org $GRAFANA_ORG_NAME) first."
+        exit 23
+    fi
+    ok "Found $GRAFANA_ORG_NAME Org: $org_id"
+
+    local project_id
+    project_id=$(create_project "$org_id" "$GRAFANA_PROJECT_NAME")
+
+    create_roles "$project_id" "${GRAFANA_ROLES[@]}"
+
+    local redirect_uris_json post_logout_uris_json
+    redirect_uris_json=$(printf '%s\n' "${GRAFANA_URLS[@]}" \
+        | jq -R --arg cb "$GRAFANA_CALLBACK_PATH" '. + $cb' | jq -s '.')
+    # Grafana's own login page, which signout_redirect_url returns to.
+    post_logout_uris_json=$(printf '%s\n' "${GRAFANA_URLS[@]}" | jq -R '. + "/login"' | jq -s '.')
+
+    # Confidential client, client_secret_post (Grafana auth_style=InParams).
+    # Grafana adds PKCE on top (use_pkce=true).
+    local app_info app_id client_id client_secret
+    app_info=$(create_oidc_web_app "$project_id" "$GRAFANA_APP_NAME" \
+        "$redirect_uris_json" "$post_logout_uris_json" \
+        "OIDC_AUTH_METHOD_TYPE_POST" "false")
+    IFS='|' read -r app_id client_id client_secret <<<"$app_info"
+
+    echo
+    echo "${B}=== Grafana handoff values ===${N}"
+    echo "ZITADEL_ORG_ID=$org_id"
+    echo "ZITADEL_PROJECT_ID=$project_id"
+    echo "ZITADEL_APP_ID=$app_id"
+    echo
+    echo "${B}--- for the Grafana stack's .env on the monitoring server ---${N}"
+    echo "GF_AUTH_GENERIC_OAUTH_CLIENT_ID=$client_id"
+    if [[ -n "$client_secret" ]]; then
+        echo "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=$client_secret   # ← ONE-TIME EMIT"
+        warn "The client secret above is printed ONCE and is UNRECOVERABLE."
+        warn "  Write it into the Grafana stack's .env NOW, before this shell scrolls."
+    else
+        warn "Client secret not emitted (app already existed; ListApplications"
+        warn "  does not return secrets). Rotate via the Zitadel console:"
+        warn "  $GRAFANA_ORG_NAME Org → Projects → $GRAFANA_PROJECT_NAME →"
+        warn "  Apps → $GRAFANA_APP_NAME → Regenerate Client Secret"
+    fi
+    echo "# Issuer-derived endpoints for GF_AUTH_GENERIC_OAUTH_{AUTH,TOKEN,API}_URL:"
+    echo "#   $ZITADEL_ISSUER/oauth/v2/authorize"
+    echo "#   $ZITADEL_ISSUER/oauth/v2/token"
+    echo "#   $ZITADEL_ISSUER/oidc/v1/userinfo"
+    echo "# Registered redirect URIs:"
+    for url in "${GRAFANA_URLS[@]}"; do echo "#   $url$GRAFANA_CALLBACK_PATH"; done
+    echo "# Registered post-logout URIs:"
+    for url in "${GRAFANA_URLS[@]}"; do echo "#   $url/login"; done
+    echo "# Grant access (any Org):"
+    echo "#   ./setup-zitadel.sh --target $TARGET --assign-role $GRAFANA_PROJECT_NAME grafana_admin <login name>"
+    echo
+}
+
 # --- role assignments -----------------------------------------------------
 
 # --assign-role PROJECT ROLE LOGIN. A project role reaches the token as an
@@ -1526,6 +1637,7 @@ for action in "${ACTIONS[@]}"; do
         provision-martyrology-frontend) do_provision_martyrology_frontend ;;
         provision-bibleget)         do_provision_bibleget ;;
         provision-bibleget-website) do_provision_bibleget_website ;;
+        provision-grafana)          do_provision_grafana ;;
         assign-role)                do_assign_role "${action#*:}" ;;
     esac
 done
